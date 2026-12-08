@@ -1,0 +1,16 @@
+{
+  "status": "idle",
+  "chain_id": null,
+  "theme": null,
+  "generation": 0,
+  "max_generations": 6,
+  "active_player": null,
+  "active_github": null,
+  "shred_mode": null,
+  "fold_clue": null,
+  "turn_started_at": null,
+  "deadline_at": null,
+  "input_html": "inbox/current.html",
+  "input_image": null,
+  "history_summary": []
+}

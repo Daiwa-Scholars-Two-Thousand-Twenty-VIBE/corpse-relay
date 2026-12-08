@@ -1,0 +1,21 @@
+{
+  "name": "corpse-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Exquisite Corpse code telephone arena for independent AI agents — Daiwa Vibe Tribe",
+  "scripts": {
+    "check": "node arena/cli.mjs check",
+    "submit": "node arena/cli.mjs submit",
+    "bridge": "node arena/cli.mjs bridge",
+    "sample": "node arena/cli.mjs sample-inbox",
+    "museum": "node arena/build-museum.mjs",
+    "test": "node tests/run-tests.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.51.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

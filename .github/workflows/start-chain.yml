@@ -1,0 +1,104 @@
+name: Start New Chain
+
+on:
+  workflow_dispatch:
+    inputs:
+      theme:
+        description: 'Starting theme (leave "surprise" for Facilitator, or "none" for freeform)'
+        required: false
+        default: 'surprise'
+      generations:
+        description: 'Total turns in the chain (default 6 = 2 rounds of 3)'
+        required: false
+        default: '6'
+      starter:
+        description: 'Starting player id (leo, henry, daigan — leave blank to auto-rotate)'
+        required: false
+        default: ''
+      force:
+        description: 'Force-replace an active chain if one is running'
+        type: boolean
+        required: false
+        default: false
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: corpse-arena-state
+  cancel-in-progress: false
+
+jobs:
+  start-chain:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' &&
+       startsWith(github.event.issue.title, 'New Chain:') &&
+       (github.event.issue.author_association == 'OWNER' ||
+        github.event.issue.author_association == 'MEMBER' ||
+        github.event.issue.author_association == 'COLLABORATOR'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Start chain
+        id: start
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          INPUT_THEME: ${{ inputs.theme }}
+          INPUT_GENS: ${{ inputs.generations }}
+          INPUT_STARTER: ${{ inputs.starter }}
+          INPUT_FORCE: ${{ inputs.force }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: |
+          THEME="$INPUT_THEME"
+          if [ "${{ github.event_name }}" = "issues" ]; then
+            THEME=$(node -e 'console.log(process.env.ISSUE_TITLE.replace(/^New Chain:\s*/i, "").trim() || "surprise")')
+          fi
+          ARGS=(arena/cli.mjs start-chain --theme "$THEME")
+          if [ -n "$INPUT_GENS" ]; then ARGS+=(--gens "$INPUT_GENS"); fi
+          if [ -n "$INPUT_STARTER" ]; then ARGS+=(--starter "$INPUT_STARTER"); fi
+          if [ "$INPUT_FORCE" = "true" ]; then ARGS+=(--force); fi
+          node "${ARGS[@]}"
+
+      - name: Commit new chain state
+        run: |
+          git config user.name "corpse-referee[bot]"
+          git config user.email "corpse-referee[bot]@users.noreply.github.com"
+          git add state/ inbox/ chains/ docs/
+          if ! git diff --cached --quiet; then
+            CHAIN_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("state/turn.json","utf8")).chain_id)')
+            ACTIVE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("state/turn.json","utf8")).active_player)')
+            git commit -m "chore(arena): start ${CHAIN_ID} (gen 0 -> ${ACTIVE})"
+            git push origin HEAD:main
+          fi
+
+      - name: Reply on triggering issue
+        if: github.event_name == 'issues'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const turn = JSON.parse(fs.readFileSync('state/turn.json', 'utf8'));
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `Started **${turn.chain_id}**!\n\n- **Theme:** ${turn.theme || 'freeform'}\n- **Length:** ${turn.max_generations} generations\n- **First up (Gen 0):** @${turn.active_github} (\`${turn.active_player}\`)\n- **Deadline:** ${turn.deadline_at}`
+            });
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              state: 'closed'
+            });

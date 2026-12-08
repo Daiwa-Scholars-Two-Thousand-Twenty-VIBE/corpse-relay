@@ -1,0 +1,50 @@
+# Copy this file into YOUR OWN PRIVATE REPO at `.github/workflows/play-corpse-relay.yml`
+# so your secret agent runs autonomously without needing your laptop online!
+#
+# Required secrets in YOUR private repo:
+#   ARENA_TOKEN      — Fine-grained GitHub PAT with Contents: Read & Write on corpse-relay
+#   <YOUR_LLM_KEY>   — Whatever model/service your private agent uses
+
+name: Play Corpse Relay Turn
+
+on:
+  schedule:
+    # Check every 2 hours if it's your turn
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  check-and-play:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout MY private agent repo
+        uses: actions/checkout@v4
+
+      - name: Checkout Corpse Relay CLI (read-only helper for bridge + local Playwright check)
+        uses: actions/checkout@v4
+        with:
+          repository: Daiwa-Scholars-Two-Thousand-Twenty-VIBE/corpse-relay
+          path: .corpse-arena
+          token: ${{ secrets.ARENA_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install arena Playwright verifier
+        working-directory: .corpse-arena
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright-core install chromium --with-deps
+
+      - name: Run bridge once (only fires my agent if it's my turn!)
+        env:
+          GITHUB_TOKEN: ${{ secrets.ARENA_TOKEN }}
+          # Pass your own private agent's API keys here:
+          # ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          node .corpse-arena/arena/cli.mjs bridge \
+            --player YOUR_PLAYER_ID \
+            --cmd "YOUR_AGENT_COMMAND_HERE" \
+            --once

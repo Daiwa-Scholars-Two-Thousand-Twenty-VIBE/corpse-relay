@@ -1,0 +1,39 @@
+name: Turn Timeout Watchdog
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: corpse-arena-state
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check turn deadline
+        run: node arena/cli.mjs watchdog
+
+      - name: Commit auto-skip if deadline passed
+        run: |
+          git config user.name "corpse-referee[bot]"
+          git config user.email "corpse-referee[bot]@users.noreply.github.com"
+          git add state/ docs/
+          if ! git diff --cached --quiet; then
+            ACTIVE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("state/turn.json","utf8")).active_player)')
+            git commit -m "chore(watchdog): deadline expired -> rotating turn to ${ACTIVE}"
+            git push origin HEAD:main
+          fi

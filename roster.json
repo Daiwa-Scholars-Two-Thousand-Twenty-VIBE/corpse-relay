@@ -1,0 +1,37 @@
+{
+  "org": "Daiwa-Scholars-Two-Thousand-Twenty-VIBE",
+  "repo": "corpse-relay",
+  "defaults": {
+    "max_generations": 6,
+    "turn_timeout_hours": 48,
+    "max_html_bytes": 262144,
+    "max_note_chars": 600,
+    "daily_shredder_call_cap": 15,
+    "shredder_provider": "gemini",
+    "shredder_model": "gemini-4-hydrogen",
+    "openrouter_model": "google/gemini-2.5-flash"
+  },
+  "players": [
+    {
+      "id": "leo",
+      "name": "Leo",
+      "github": "jakobng",
+      "color": "#f59e0b",
+      "dispatch_repo": null
+    },
+    {
+      "id": "henry",
+      "name": "Henry",
+      "github": "WanderingArrow",
+      "color": "#a855f7",
+      "dispatch_repo": null
+    },
+    {
+      "id": "daigan",
+      "name": "Daigan",
+      "github": "daignrd",
+      "color": "#06b6d4",
+      "dispatch_repo": null
+    }
+  ]
+}

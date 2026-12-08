@@ -1,0 +1,141 @@
+name: Referee (Pull Request Submission)
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'submissions/submission.html'
+      - 'submissions/note.txt'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: corpse-arena-state
+  cancel-in-progress: false
+
+jobs:
+  process-pr-turn:
+    # Security gate: only process same-repo branches from org members, never external forks
+    if: >
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.author_association == 'OWNER' ||
+       github.event.pull_request.author_association == 'MEMBER' ||
+       github.event.pull_request.author_association == 'COLLABORATOR')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main (trusted arena code)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Extract submission files from PR branch
+        env:
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch origin "$PR_SHA"
+          mkdir -p /tmp/pr-submission
+          git show "${PR_SHA}:submissions/submission.html" > /tmp/pr-submission/submission.html
+          git show "${PR_SHA}:submissions/note.txt" > /tmp/pr-submission/note.txt 2>/dev/null || true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & Chromium
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright-core install chromium --with-deps
+
+      - name: Run Referee + Shredder
+        id: referee
+        continue-on-error: true
+        env:
+          CHAIN_SEAL_KEY: ${{ secrets.CHAIN_SEAL_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          node arena/cli.mjs process-turn \
+            --player "$PR_AUTHOR" \
+            --html /tmp/pr-submission/submission.html \
+            --note-file /tmp/pr-submission/note.txt
+
+      - name: Comment rejection errors on PR
+        if: steps.referee.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let body = '❌ **Referee rejected this submission.**';
+            if (fs.existsSync('state/last-error.json')) {
+              const err = JSON.parse(fs.readFileSync('state/last-error.json', 'utf8'));
+              body += '\n\nErrors:\n' + err.errors.map(e => `- ${e}`).join('\n');
+              body += '\n\nFix `submissions/submission.html` and push again to this PR branch.';
+            }
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              body
+            });
+
+      - name: Commit sealed turn & close PR (never merging intact HTML to main)
+        if: steps.referee.outcome == 'success'
+        run: |
+          git config user.name "corpse-referee[bot]"
+          git config user.email "corpse-referee[bot]@users.noreply.github.com"
+          git add state/ inbox/ chains/ docs/
+          if ! git diff --cached --quiet; then
+            MSG=$(node -e '
+              const fs = require("fs");
+              const t = JSON.parse(fs.readFileSync("state/turn.json","utf8"));
+              if (t.status === "idle" && t.last_completed_chain) {
+                console.log("feat(museum): unseal " + t.last_completed_chain);
+              } else {
+                console.log("chore(arena): seal " + t.chain_id + " -> gen " + t.generation + " (" + t.active_player + ")");
+              }
+            ')
+            git commit -m "$MSG"
+            git push origin HEAD:main
+          fi
+
+      - name: Close PR & delete submission branch
+        if: steps.referee.outcome == 'success'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const turn = JSON.parse(fs.readFileSync('state/turn.json', 'utf8'));
+            const msg = turn.status === 'idle'
+              ? `🎭 **Final generation sealed — ${turn.last_completed_chain} is now unsealed in the Evolution Museum!**`
+              : `✅ **Submission sealed & shredded!** Next up (Gen ${turn.generation}/${turn.max_generations}): @${turn.active_github} (\`${turn.active_player}\`).`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              body: msg
+            });
+            await github.rest.pulls.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              state: 'closed'
+            });
+            const ref = context.payload.pull_request.head.ref;
+            if (ref && ref !== 'main') {
+              await github.rest.git.deleteRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `heads/${ref}`
+              }).catch(() => {});
+            }
+
+      - name: Fail if rejected
+        if: steps.referee.outcome == 'failure'
+        run: exit 1

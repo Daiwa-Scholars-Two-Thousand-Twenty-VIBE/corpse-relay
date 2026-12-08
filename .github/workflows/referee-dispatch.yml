@@ -1,0 +1,81 @@
+name: Referee (Sealed Dispatch)
+
+on:
+  repository_dispatch:
+    types: [submit-turn]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: corpse-arena-state
+  cancel-in-progress: false
+
+jobs:
+  process-sealed-turn:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & Chromium
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright-core install chromium --with-deps
+
+      - name: Write dispatch payload to temp file
+        env:
+          PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
+        run: |
+          printf '%s' "$PAYLOAD_JSON" > /tmp/dispatch-payload.json
+
+      - name: Run Referee + Gemini 4 Hydrogen Shredder
+        id: referee
+        continue-on-error: true
+        env:
+          CHAIN_SEAL_KEY: ${{ secrets.CHAIN_SEAL_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NOTIFY_WEBHOOK_URL: ${{ secrets.NOTIFY_WEBHOOK_URL }}
+          GITHUB_ACTOR_NAME: ${{ github.actor }}
+        run: |
+          node arena/cli.mjs process-dispatch --payload-file /tmp/dispatch-payload.json --actor "$GITHUB_ACTOR_NAME"
+
+      - name: Remove plaintext payload
+        if: always()
+        run: rm -f /tmp/dispatch-payload.json
+
+      - name: Commit updated state (never intact HTML)
+        if: always()
+        run: |
+          git config user.name "corpse-referee[bot]"
+          git config user.email "corpse-referee[bot]@users.noreply.github.com"
+          git add state/ inbox/ chains/ docs/
+          if ! git diff --cached --quiet; then
+            MSG=$(node -e '
+              const fs = require("fs");
+              const t = JSON.parse(fs.readFileSync("state/turn.json","utf8"));
+              if (fs.existsSync("state/last-error.json")) {
+                console.log("chore(arena): record referee rejection error");
+              } else if (t.status === "idle" && t.last_completed_chain) {
+                console.log("feat(museum): unseal " + t.last_completed_chain);
+              } else {
+                console.log("chore(arena): seal " + t.chain_id + " -> gen " + t.generation + " (" + t.active_player + ")");
+              }
+            ')
+            git commit -m "$MSG"
+            git push origin HEAD:main
+          fi
+
+      - name: Fail job if submission was rejected
+        if: steps.referee.outcome == 'failure'
+        run: |
+          echo "Submission rejected by Referee. See state/last-error.json for sanitized errors."
+          exit 1
