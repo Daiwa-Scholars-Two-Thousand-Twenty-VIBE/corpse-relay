@@ -7,10 +7,6 @@ on:
       - 'submissions/submission.html'
       - 'submissions/note.txt'
 
-permissions:
-  contents: write
-  pull-requests: write
-
 concurrency:
   group: corpse-arena-state
   cancel-in-progress: false
@@ -24,6 +20,11 @@ jobs:
        github.event.pull_request.author_association == 'MEMBER' ||
        github.event.pull_request.author_association == 'COLLABORATOR')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      docs_changed: ${{ steps.commit.outputs.docs_changed }}
     steps:
       - name: Checkout main (trusted arena code)
         uses: actions/checkout@v4
@@ -86,11 +87,16 @@ jobs:
             });
 
       - name: Commit sealed turn & close PR (never merging intact HTML to main)
+        id: commit
         if: steps.referee.outcome == 'success'
         run: |
           git config user.name "corpse-referee[bot]"
           git config user.email "corpse-referee[bot]@users.noreply.github.com"
           git add state/ inbox/ chains/ docs/
+          DOCS_CHANGED=false
+          if ! git diff --cached --quiet -- docs/; then
+            DOCS_CHANGED=true
+          fi
           if ! git diff --cached --quiet; then
             MSG=$(node -e '
               const fs = require("fs");
@@ -103,6 +109,7 @@ jobs:
             ')
             git commit -m "$MSG"
             git push origin HEAD:main
+            echo "docs_changed=${DOCS_CHANGED}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Close PR & delete submission branch
@@ -139,3 +146,12 @@ jobs:
       - name: Fail if rejected
         if: steps.referee.outcome == 'failure'
         run: exit 1
+
+  deploy-museum:
+    needs: process-pr-turn
+    if: needs.process-pr-turn.outputs.docs_changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

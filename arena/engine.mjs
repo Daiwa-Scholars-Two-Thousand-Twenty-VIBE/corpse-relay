@@ -11,7 +11,6 @@ import {
   writeJson,
 } from './config.mjs';
 import { sealObject, unsealObject } from './crypto.mjs';
-import { verifySubmission } from './referee.mjs';
 import { curateMuseum, inventTheme, shredSubmission } from './shredder.mjs';
 import { sendNotification } from './notify.mjs';
 
@@ -173,6 +172,7 @@ export async function processSubmission({
   const cleanNote = String(note || '').trim().slice(0, maxNote);
 
   // 1. Verify inside offline Playwright sandbox
+  const { verifySubmission } = await import('./referee.mjs');
   const verification = await verifySubmission(html, { maxBytes });
   if (!verification.ok) {
     writeJson(p.lastError, {

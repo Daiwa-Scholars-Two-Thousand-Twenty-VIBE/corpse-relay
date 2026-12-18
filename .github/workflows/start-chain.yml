@@ -23,10 +23,6 @@ on:
   issues:
     types: [opened]
 
-permissions:
-  contents: write
-  issues: write
-
 concurrency:
   group: corpse-arena-state
   cancel-in-progress: false
@@ -41,6 +37,11 @@ jobs:
         github.event.issue.author_association == 'MEMBER' ||
         github.event.issue.author_association == 'COLLABORATOR'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      docs_changed: ${{ steps.commit.outputs.docs_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,15 +73,21 @@ jobs:
           node "${ARGS[@]}"
 
       - name: Commit new chain state
+        id: commit
         run: |
           git config user.name "corpse-referee[bot]"
           git config user.email "corpse-referee[bot]@users.noreply.github.com"
           git add state/ inbox/ chains/ docs/
+          DOCS_CHANGED=false
+          if ! git diff --cached --quiet -- docs/; then
+            DOCS_CHANGED=true
+          fi
           if ! git diff --cached --quiet; then
             CHAIN_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("state/turn.json","utf8")).chain_id)')
             ACTIVE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("state/turn.json","utf8")).active_player)')
             git commit -m "chore(arena): start ${CHAIN_ID} (gen 0 -> ${ACTIVE})"
             git push origin HEAD:main
+            echo "docs_changed=${DOCS_CHANGED}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Reply on triggering issue
@@ -102,3 +109,12 @@ jobs:
               issue_number: context.issue.number,
               state: 'closed'
             });
+
+  deploy-museum:
+    needs: start-chain
+    if: needs.start-chain.outputs.docs_changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

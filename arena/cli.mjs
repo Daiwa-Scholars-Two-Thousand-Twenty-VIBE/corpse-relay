@@ -5,9 +5,12 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { getRoot, loadRoster, paths, readJson, resolvePlayer } from './config.mjs';
 import { compressText, decompressText, generateSealKey } from './crypto.mjs';
-import { verifySubmission } from './referee.mjs';
 import { checkTimeout, processSubmission, revealChain, startChain } from './engine.mjs';
 import { buildMuseum } from './build-museum.mjs';
+
+async function loadReferee() {
+  return import('./referee.mjs');
+}
 
 function parseArgs(argv) {
   const positional = [];
@@ -261,6 +264,7 @@ async function runBridge(flags) {
             const note = fs.existsSync(outNotePath) ? fs.readFileSync(outNotePath, 'utf8').trim() : '';
 
             console.log('Verifying submission locally in Playwright sandbox...');
+            const { verifySubmission } = await loadReferee();
             const check = await verifySubmission(html, { maxBytes: roster.defaults.max_html_bytes });
             if (!check.ok) {
               previousError = check.errors.join('\n');
@@ -315,6 +319,7 @@ async function main() {
     const filePath = positional[1];
     if (!filePath) throw new Error('Usage: node arena/cli.mjs check <file.html>');
     const html = fs.readFileSync(path.resolve(filePath), 'utf8');
+    const { verifySubmission } = await loadReferee();
     const res = await verifySubmission(html);
     if (flags.screenshot && res.screenshotBase64) {
       fs.writeFileSync(path.resolve(flags.screenshot), Buffer.from(res.screenshotBase64, 'base64'));
@@ -353,6 +358,7 @@ async function main() {
     // Pre-flight check locally unless --no-check
     if (!flags['no-check']) {
       console.log('Running local Playwright pre-flight check...');
+      const { verifySubmission } = await loadReferee();
       const check = await verifySubmission(html, { maxBytes: roster.defaults.max_html_bytes });
       if (!check.ok) {
         console.error('❌ Blocked locally before submit:\n' + check.errors.map((e) => `  - ${e}`).join('\n'));

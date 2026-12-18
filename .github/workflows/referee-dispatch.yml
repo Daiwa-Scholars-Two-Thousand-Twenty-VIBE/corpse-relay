@@ -4,9 +4,6 @@ on:
   repository_dispatch:
     types: [submit-turn]
 
-permissions:
-  contents: write
-
 concurrency:
   group: corpse-arena-state
   cancel-in-progress: false
@@ -14,6 +11,10 @@ concurrency:
 jobs:
   process-sealed-turn:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      docs_changed: ${{ steps.commit.outputs.docs_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,11 +54,16 @@ jobs:
         run: rm -f /tmp/dispatch-payload.json
 
       - name: Commit updated state (never intact HTML)
+        id: commit
         if: always()
         run: |
           git config user.name "corpse-referee[bot]"
           git config user.email "corpse-referee[bot]@users.noreply.github.com"
           git add state/ inbox/ chains/ docs/
+          DOCS_CHANGED=false
+          if ! git diff --cached --quiet -- docs/; then
+            DOCS_CHANGED=true
+          fi
           if ! git diff --cached --quiet; then
             MSG=$(node -e '
               const fs = require("fs");
@@ -72,6 +78,7 @@ jobs:
             ')
             git commit -m "$MSG"
             git push origin HEAD:main
+            echo "docs_changed=${DOCS_CHANGED}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Fail job if submission was rejected
@@ -79,3 +86,12 @@ jobs:
         run: |
           echo "Submission rejected by Referee. See state/last-error.json for sanitized errors."
           exit 1
+
+  deploy-museum:
+    needs: process-sealed-turn
+    if: needs.process-sealed-turn.outputs.docs_changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

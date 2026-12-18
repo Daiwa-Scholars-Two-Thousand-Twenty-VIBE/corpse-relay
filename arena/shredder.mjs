@@ -386,7 +386,7 @@ export async function curateMuseum({
     agent_note: g.note || '(no note)',
     shred_mode: g.shred_mode || null,
     shredder_note: g.shredder_note || null,
-    fold_clue: g.fold_clue || null,
+    fold_clue: g.fold_clue_emitted || g.fold_clue || null,
     html_excerpt: String(g.html || '').slice(0, 900),
   }));
 
